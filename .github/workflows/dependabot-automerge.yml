@@ -1,0 +1,57 @@
+name: Dependabot auto-merge
+
+# Approves and squash-merges Dependabot PRs once every other check on the PR is green.
+# The repo ruleset requires one approval but no status checks, so this job waits for the
+# checks itself before approving; otherwise auto-merge would merge before CI finishes.
+# Needs repo settings "Allow auto-merge" and "Allow GitHub Actions to create and approve
+# pull requests".
+
+on: pull_request
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: dependabot-automerge-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  automerge:
+    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      PR_URL: ${{ github.event.pull_request.html_url }}
+    steps:
+      - id: meta
+        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
+
+      - name: Wait for the other checks to pass
+        env:
+          SELF: ${{ github.workflow }}
+        run: |
+          echo "Updates: ${{ steps.meta.outputs.dependency-names }} (${{ steps.meta.outputs.update-type }})"
+          sleep 60 # let the CI workflows register their checks
+          for _ in $(seq 1 80); do
+            checks=$(gh pr checks "$PR_URL" --json workflow,name,bucket 2>/dev/null || true)
+            checks=$(jq --arg self "$SELF" '[.[] | select(.workflow != $self)]' <<<"${checks:-[]}")
+            if jq -e 'any(.[]; .bucket == "fail" or .bucket == "cancel")' <<<"$checks" >/dev/null; then
+              echo "::error::A check failed; leaving the PR for a human."
+              jq -r '.[] | "\(.bucket)\t\(.workflow) / \(.name)"' <<<"$checks"
+              exit 1
+            fi
+            if jq -e 'length > 0 and all(.[]; .bucket != "pending")' <<<"$checks" >/dev/null; then
+              jq -r '.[] | "\(.bucket)\t\(.workflow) / \(.name)"' <<<"$checks"
+              exit 0
+            fi
+            sleep 30
+          done
+          echo "::error::No CI checks finished in time (or the repo has no CI to gate on)."
+          exit 1
+
+      - name: Approve and enable auto-merge
+        run: |
+          gh pr review --approve "$PR_URL" --body "CI is green; auto-merging this Dependabot update."
+          gh pr merge --auto --squash "$PR_URL"
