@@ -1,19 +1,21 @@
-# Library repo: apps that install it resolve their own dependencies, so updates here only
-# keep the library's own build and tests current. One grouped PR a month, auto-merged
-# when green by .github/workflows/dependabot-automerge.yml.
+# Library repo, security-only (FSH dependency policy): npm version-update PRs are off
+# (open-pull-requests-limit: 0). Dependabot still opens grouped security updates, merged
+# when green by .github/workflows/dependabot-automerge.yml. The Lead can opt back in.
 version: 2
 updates:
   - package-ecosystem: npm
     directory: /
     schedule:
       interval: monthly
+    open-pull-requests-limit: 0 # no version-update PRs; security updates still open
     ignore:
       # tsup's dts build needs the TypeScript compiler API, which typescript 7 (the Go
       # port) dropped. Remove once tsup supports it.
       - dependency-name: typescript
         versions: [">=7"]
     groups:
-      npm:
+      security-updates:
+        applies-to: security-updates
         patterns: ["*"]
   - package-ecosystem: github-actions
     directory: /
